@@ -1,0 +1,35 @@
+# Managed Prometheus Alertmanager configuration for Yandex Monium.
+# IMPORTANT:
+# 1. Built-in Alertmanager in Yandex Managed Service for Prometheus supports ONLY Email, Telegram, SMS, and Push channels.
+#    Other receiver types (webhook, pagerduty, custom SNS/CNS) are silently ignored without error.
+#    Therefore, CNS -> YMQ automation is routed via native Monium alerts + Cloud Function notification channel.
+# 2. PUT .../extensions/v1/alertmanager rejects this file unless AT LEAST ONE channel_name below matches
+#    an existing notification channel in the target folder (create 'sre-email-channel' first!).
+
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: 'default-receiver'
+  group_by: ['alertname', 'service']
+  group_wait: 30s
+  group_interval: 2m
+  repeat_interval: 1h
+  routes:
+    - receiver: 'warning-receiver'
+      matchers:
+        - severity="warning"
+    - receiver: 'critical-receiver'
+      matchers:
+        - severity="critical"
+
+receivers:
+  - name: 'default-receiver'
+    yandex_monitoring_configs:
+      - channel_names: []
+  - name: 'warning-receiver'
+    yandex_monitoring_configs:
+      - channel_names: ['sre-email-channel']
+  - name: 'critical-receiver'
+    yandex_monitoring_configs:
+      - channel_names: ['sre-email-channel']

@@ -1,0 +1,18 @@
+groups:
+  - name: checkout_recording_rules
+    interval: 30s
+    rules:
+      - record: order_api:http_requests:rate5m
+        expr: sum by (status, route) (rate(order_api_requests_total[5m]))
+
+      - record: payment_worker:error_ratio:rate5m
+        expr: |
+          sum(rate(payment_requests_total{service="payment-worker",status=~"5.*"}[5m]))
+          /
+          clamp_min(sum(rate(payment_requests_total{service="payment-worker"}[5m])), 1e-6)
+
+      - record: payment_worker:latency_ms:avg5m
+        expr: |
+          sum(rate(payment_processing_duration_ms_sum{service="payment-worker"}[5m]))
+          /
+          clamp_min(sum(rate(payment_processing_duration_ms_count{service="payment-worker"}[5m])), 1e-6)

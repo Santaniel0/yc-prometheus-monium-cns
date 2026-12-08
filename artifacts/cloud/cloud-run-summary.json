@@ -1,0 +1,54 @@
+{
+  "run_date_utc": "2026-12-08",
+  "project": "4 проект — Миграция с self-hosted Prometheus в Yandex Monium + CNS + YMQ",
+  "issue_url": "https://github.com/yandex-cloud/docs/issues/1279",
+  "cloud_region": "ru-central1",
+  "zone": "ru-central1-a",
+  "vm_spec": {
+    "platform_id": "standard-v3",
+    "cores": 2,
+    "memory_gb": 4,
+    "boot_disk": "network-hdd 20 GB",
+    "docker": "29.10.1",
+    "docker_compose": "v5.8.1"
+  },
+  "experiments": {
+    "cns_function_ymq_dlq": {
+      "status": "PASS",
+      "function_http_status": 200,
+      "cns_message_id": "VxZkr5S7b4Y1",
+      "empty_folder_id_env_fallback": true,
+      "primary_ymq_receive_attempts": 3,
+      "dlq_redrive_received_count": 1,
+      "observed_cns_delivery_format": "raw JSON payload delivered directly to YMQ without outer AWS SNS envelope"
+    },
+    "otel_monium_otlp_grpc_and_guards": {
+      "status": "PASS",
+      "endpoint": "ingest.monium.yandex.cloud:443",
+      "compression": "zstd",
+      "legacy_prometheus_targets": ["order-api:up", "payment-worker:up"],
+      "fault_endpoints_verified": [
+        "POST /orders/<uuid> -> 200 (trace_id propagated to payment-worker)",
+        "POST /fault/latency-500 -> 500 ERR_GATEWAY_TIMEOUT_V2",
+        "POST /fault/cardinality-bomb -> 5 series x 35 labels + NaN injected",
+        "POST /fault/pii-leak -> raw Authorization, card_pan, email emitted"
+      ],
+      "monium_otlp_exported_after_storage_init": {
+        "sent_metric_points": 118,
+        "sent_spans": 85,
+        "send_failed_spans": 0,
+        "sent_log_records": 6,
+        "send_failed_log_records": 0
+      },
+      "iptables_short_outage_test": "15s DROP to ingest.monium.yandex.cloud:443 -> automatic recovery, 0 failed spans/logs"
+    }
+  },
+  "real_cloud_findings_fixed": [
+    "Legacy yandex_monitoring_dashboard (Monitoring v3) returns empty CreateDashboardMetadata in new 2026 folders; replaced with native Monium dashboard workflow.",
+    "Cloud Function async_invocation requires functions.functionInvoker on the async invocation SA (cns_to_ymq).",
+    "CNS CreateTopic with SQSServiceAccountId requires iam.serviceAccounts.user in addition to notifications.admin.",
+    "CNS delivers raw published JSON body directly to YMQ without outer AWS SNS envelope.",
+    "OTel Collector 0.114.0 prometheusremotewrite exporter uses remote_write_queue (not sending_queue), and OTTL rejects scientific notation 1e308 (replaced with 1000000000000.0).",
+    "Fresh folder in Yandex Monium returns NotFound 'Metrics storage is not initialized yet, please wait' for ~60s on first metric writes while traces/logs succeed immediately, then accepts metric batches normally."
+  ]
+}

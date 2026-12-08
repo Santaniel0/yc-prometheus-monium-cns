@@ -1,0 +1,58 @@
+services:
+  order-api:
+    build: ./order-api
+    container_name: order-api
+    restart: unless-stopped
+    environment:
+      OTEL_SERVICE_NAME: order-api
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      PAYMENT_WORKER_URL: http://payment-worker:8001
+    ports:
+      - "8000:8000"
+    depends_on:
+      - payment-worker
+      - otel-collector
+
+  payment-worker:
+    build: ./payment-worker
+    container_name: payment-worker
+    restart: unless-stopped
+    environment:
+      OTEL_SERVICE_NAME: payment-worker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    expose:
+      - "8001"
+    depends_on:
+      - otel-collector
+
+  legacy-prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: legacy-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../rules/recording_rules.yml:/etc/prometheus/rules/recording_rules.yml:ro
+      - ../rules/alerting_rules.yml:/etc/prometheus/rules/alerting_rules.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=2d"
+    ports:
+      - "9090:9090"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    container_name: otel-collector
+    restart: unless-stopped
+    environment:
+      MONIUM_PROJECT: ${MONIUM_PROJECT}
+      MONIUM_CLUSTER: ${MONIUM_CLUSTER:-lab}
+      MONIUM_SERVICE: ${MONIUM_SERVICE:-checkout-gateway}
+      MONIUM_API_KEY: ${MONIUM_API_KEY}
+      PROM_WORKSPACE_ID: ${PROM_WORKSPACE_ID}
+      PROM_RW_API_KEY: ${PROM_RW_API_KEY}
+    volumes:
+      - ./${OTEL_CONFIG_FILE:-otel-collector-hardened.yaml}:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:8888:8888"

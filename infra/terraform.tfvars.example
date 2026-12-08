@@ -1,0 +1,12 @@
+cloud_id       = "b1gxxxxxxxxxxxxxxxxx"
+folder_id      = "b1g86q4m5vejxxxxxxxx"
+zone           = "ru-central1-a"
+name_prefix    = "prom2monium"
+admin_cidr     = "203.0.113.10/32"
+ssh_user       = "yc-user"
+ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithYourPublicKey user@host"
+vm_preemptible = false
+
+# Step 1: leave empty on initial apply.
+# Step 2: after running scripts/setup_cns.py, paste the created CNS Topic ARN and re-run terraform apply.
+cns_topic_arn = ""

@@ -1,0 +1,72 @@
+# NAIVE OpenTelemetry Collector configuration (used ONLY in Experiment 2 baseline).
+# Demonstrates what fails without Cardinality Guard, NaN filtering, PII scrubbing, sending_queue, and remote_write_queue.
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: order-api
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["order-api:8000"]
+        - job_name: payment-worker
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["payment-worker:8001"]
+
+processors:
+  batch:
+    timeout: 10s
+    send_batch_size: 1024
+
+exporters:
+  otlp/monium:
+    endpoint: ingest.monium.yandex.cloud:443
+    compression: none
+    headers:
+      Authorization: "Api-Key ${env:MONIUM_API_KEY}"
+      x-monium-project: "${env:MONIUM_PROJECT}"
+      x-monium-cluster: "${env:MONIUM_CLUSTER}"
+      x-monium-service: "${env:MONIUM_SERVICE}"
+    sending_queue:
+      enabled: false
+    retry_on_failure:
+      enabled: false
+
+  prometheusremotewrite/managed_prom:
+    endpoint: "https://monitoring.api.cloud.yandex.net/prometheus/workspaces/${env:PROM_WORKSPACE_ID}/api/v1/write"
+    headers:
+      Authorization: "Bearer ${env:PROM_RW_API_KEY}"
+    resource_to_telemetry_conversion:
+      enabled: true
+    remote_write_queue:
+      enabled: false
+    retry_on_failure:
+      enabled: false
+
+service:
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      address: 0.0.0.0:8888
+  pipelines:
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [batch]
+      exporters: [otlp/monium, prometheusremotewrite/managed_prom]
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/monium]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/monium]

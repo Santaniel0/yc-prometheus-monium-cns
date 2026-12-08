@@ -1,0 +1,180 @@
+# HARDENED OpenTelemetry Collector configuration for zero-downtime Prometheus -> Yandex Monium migration.
+# Implements:
+# - URL path normalization (/orders/<uuid> -> /orders/{id})
+# - Hard metric label cap (<= 10 labels, strictly below Managed Prometheus 29-label limit)
+# - NaN and +/-Inf metric datapoint filtering
+# - PII redaction across trace spans and logs (Authorization, card_pan, email -> [REDACTED])
+# - Local sending_queue (OTLP) / remote_write_queue (Remote Write) + exponential retry for short network outages
+# - Collector self-scrape heartbeat metric (otel_collector_heartbeat) for Dead Man's Switch
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: order-api
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["order-api:8000"]
+              labels:
+                service: order-api
+                env: lab
+
+        - job_name: payment-worker
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["payment-worker:8001"]
+              labels:
+                service: payment-worker
+                env: lab
+
+        - job_name: otel-collector
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["127.0.0.1:8888"]
+              labels:
+                service: otel-collector
+                env: lab
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: "otelcol_process_uptime(_seconds_total)?"
+              target_label: __name__
+              replacement: otel_collector_heartbeat
+            - source_labels: [__name__]
+              regex: "(otel_collector_heartbeat|otelcol_exporter_send_failed_metric_points.*|otelcol_exporter_queue_size|otelcol_process_uptime.*)"
+              action: keep
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  transform/cardinality_guard:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - replace_pattern(attributes["http.route"], "/orders/[0-9a-fA-F-]{8,36}", "/orders/{id}")
+          - replace_pattern(attributes["http.target"], "/orders/[0-9a-fA-F-]{8,36}", "/orders/{id}")
+          - replace_pattern(attributes["url.path"], "/orders/[0-9a-fA-F-]{8,36}", "/orders/{id}")
+          - replace_pattern(attributes["uri"], "/orders/[0-9a-fA-F-]{8,36}", "/orders/{id}")
+          - limit(attributes, 10, ["service", "service.name", "env", "status", "route", "http.route", "http.status_code", "error_code", "job", "instance"])
+    trace_statements:
+      - context: span
+        statements:
+          - replace_pattern(attributes["http.target"], "/orders/[0-9a-fA-F-]{8,36}", "/orders/{id}")
+          - replace_pattern(attributes["http.route"], "/orders/[0-9a-fA-F-]{8,36}", "/orders/{id}")
+          - replace_pattern(attributes["url.path"], "/orders/[0-9a-fA-F-]{8,36}", "/orders/{id}")
+    log_statements:
+      - context: log
+        statements:
+          - replace_pattern(attributes["http.target"], "/orders/[0-9a-fA-F-]{8,36}", "/orders/{id}")
+
+  filter/drop_invalid_metrics:
+    error_mode: ignore
+    metrics:
+      datapoint:
+        - "value_double != value_double"
+        - "value_double > 1000000000000.0 or value_double < -1000000000000.0"
+
+  transform/pii_scrubber:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["authorization"], "[REDACTED]") where attributes["authorization"] != nil
+          - set(attributes["http.request.header.authorization"], "[REDACTED]") where attributes["http.request.header.authorization"] != nil
+          - set(attributes["card_pan"], "[REDACTED]") where attributes["card_pan"] != nil
+          - set(attributes["email"], "[REDACTED]") where attributes["email"] != nil
+          - set(attributes["user.email"], "[REDACTED]") where attributes["user.email"] != nil
+    log_statements:
+      - context: log
+        statements:
+          - set(attributes["authorization"], "[REDACTED]") where attributes["authorization"] != nil
+          - set(attributes["http.request.header.authorization"], "[REDACTED]") where attributes["http.request.header.authorization"] != nil
+          - set(attributes["card_pan"], "[REDACTED]") where attributes["card_pan"] != nil
+          - set(attributes["email"], "[REDACTED]") where attributes["email"] != nil
+          - set(attributes["user.email"], "[REDACTED]") where attributes["user.email"] != nil
+          - replace_pattern(body, "Bearer\\s+[A-Za-z0-9._-]+", "Bearer [REDACTED]")
+          - replace_pattern(body, "\\b(?:\\d[ -]*?){13,16}\\b", "[REDACTED]")
+          - replace_pattern(body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED]")
+
+  batch:
+    timeout: 10s
+    send_batch_size: 1024
+
+exporters:
+  # Contract #1: OTLP gRPC to Yandex Monium (monium.telemetry.writer + scope yc.monium.telemetry.write)
+  otlp/monium:
+    endpoint: ingest.monium.yandex.cloud:443
+    compression: zstd
+    headers:
+      Authorization: "Api-Key ${env:MONIUM_API_KEY}"
+      x-monium-project: "${env:MONIUM_PROJECT}"
+      x-monium-cluster: "${env:MONIUM_CLUSTER}"
+      x-monium-service: "${env:MONIUM_SERVICE}"
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 5000
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+
+  # Contract #2: Managed Prometheus Remote Write (monitoring.editor + Bearer API key)
+  prometheusremotewrite/managed_prom:
+    endpoint: "https://monitoring.api.cloud.yandex.net/prometheus/workspaces/${env:PROM_WORKSPACE_ID}/api/v1/write"
+    headers:
+      Authorization: "Bearer ${env:PROM_RW_API_KEY}"
+    resource_to_telemetry_conversion:
+      enabled: false
+    remote_write_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 5000
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+
+service:
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      address: 0.0.0.0:8888
+  pipelines:
+    metrics:
+      receivers: [otlp, prometheus]
+      processors:
+        - memory_limiter
+        - transform/cardinality_guard
+        - filter/drop_invalid_metrics
+        - batch
+      exporters: [otlp/monium, prometheusremotewrite/managed_prom]
+    traces:
+      receivers: [otlp]
+      processors:
+        - memory_limiter
+        - transform/cardinality_guard
+        - transform/pii_scrubber
+        - batch
+      exporters: [otlp/monium]
+    logs:
+      receivers: [otlp]
+      processors:
+        - memory_limiter
+        - transform/cardinality_guard
+        - transform/pii_scrubber
+        - batch
+      exporters: [otlp/monium]

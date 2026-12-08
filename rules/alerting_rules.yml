@@ -1,0 +1,23 @@
+groups:
+  - name: checkout_alerting_rules
+    interval: 30s
+    rules:
+      - alert: PaymentWorkerHighErrorRate
+        expr: payment_worker:error_ratio:rate5m > 0.05
+        for: 1m
+        labels:
+          service: payment-worker
+          severity: critical
+        annotations:
+          summary: "High 5xx error ratio on {{ $labels.service }}"
+          description: "Payment worker 5xx ratio exceeded 5% (current: {{ $value }})."
+
+      - alert: PaymentWorkerHighLatency
+        expr: payment_worker:latency_ms:avg5m > 500
+        for: 1m
+        labels:
+          service: payment-worker
+          severity: warning
+        annotations:
+          summary: "Elevated payment latency on {{ $labels.service }}"
+          description: "Average payment processing latency exceeded 500 ms (current: {{ $value }} ms)."
