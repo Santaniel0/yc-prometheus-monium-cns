@@ -191,7 +191,7 @@ OpenTelemetry Collector (`otel-collector-hardened.yaml`) начинает пар
 
 Чтобы сохранить существующие правила агрегации и оповещений, загрузите их в воркспейс {{ managed-prometheus-name }} через REST API.
 
-{% note important %}
+{% note warning %}
 
 Перед загрузкой `alertmanager.yml` создайте в каталоге хотя бы один базовый канал уведомлений Email или Telegram с именем `sre-email-channel` ([инструкция](../../monium/operations/alert/create-channel.md)). Встроенный Alertmanager в {{ managed-prometheus-name }} поддерживает только Email, Telegram, SMS и Push. Остальные типы получателей он игнорирует. Если в файле нет ни одного канала из вашего каталога, API отклонит запрос `PUT .../extensions/v1/alertmanager`. Подробнее см. в разделе [Правила алертинга](../../monium/operations/prometheus/alerting-rules.md#alert-manager-create).
 
